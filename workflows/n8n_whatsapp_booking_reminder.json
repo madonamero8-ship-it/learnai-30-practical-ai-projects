@@ -1,0 +1,755 @@
+{
+  "name": "Book Appointments via WhatsApp with T-24h and T-2h Reminders",
+  "active": false,
+  "nodes": [
+    {
+      "id": "note-booking-overview",
+      "name": "WhatsApp Booking Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -260
+      ],
+      "parameters": {
+        "content": "### Learn AI Academy MIT #32 — WhatsApp Appointment Booking & Reminder Scheduler\nWhatsApp Webhook -> Validate Payload -> AI Intent & Slot Parser -> Google Calendar Availability Check -> Create Event -> Instant WhatsApp Confirmation -> Async T-24h & T-2h WhatsApp Reminders.",
+        "height": 140,
+        "width": 1080,
+        "color": 4
+      }
+    },
+    {
+      "id": "wh-whatsapp-in",
+      "name": "Receive WhatsApp Booking Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        120
+      ],
+      "webhookId": "learnai-30-whatsapp-booking-v1",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "learnai-whatsapp-booking",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "set-validate-wa",
+      "name": "Validate WhatsApp Payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        120
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-wa-validation",
+              "name": "validation",
+              "type": "object",
+              "value": "={{ (() => {\n  const body = $('Receive WhatsApp Booking Trigger').item.json.body || {};\n  const errors = [];\n  if (!body.from_phone) errors.push('from_phone is required');\n  if (!body.message_text || String(body.message_text).trim().length < 3) errors.push('message_text is required');\n  return {\n    valid: errors.length === 0,\n    errors,\n    customer_name: body.customer_name || 'عميلنا العزيز',\n    from_phone: String(body.from_phone || ''),\n    message_text: String(body.message_text || '').trim(),\n    timezone: body.timezone || 'Africa/Cairo'\n  };\n})() }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "if-wa-valid",
+      "name": "Is WhatsApp Payload Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-wa-valid",
+              "leftValue": "={{ $('Validate WhatsApp Payload').item.json.validation.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "resp-wa-400",
+      "name": "Respond 400 Invalid Message",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        740,
+        420
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\n  \"error\": \"validation_error\",\n  \"message\": \"WhatsApp payload missing from_phone or message_text\",\n  \"details\": $('Validate WhatsApp Payload').item.json.validation.errors\n} }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "llm-booking-model",
+      "name": "Booking Intent Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        740,
+        -140
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "REPLACE_WITH_OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API — Production"
+        }
+      },
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "options": {
+          "temperature": 0
+        }
+      }
+    },
+    {
+      "id": "parser-booking-intent",
+      "name": "Parse Booking Intent JSON",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        960,
+        -140
+      ],
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\"type\":\"object\",\"properties\":{\"intent\":{\"type\":\"string\",\"enum\":[\"book\",\"reschedule\",\"cancel\",\"inquiry\"]},\"service_name\":{\"type\":\"string\"},\"requested_start_iso\":{\"type\":\"string\"},\"duration_minutes\":{\"type\":\"integer\",\"minimum\":15,\"maximum\":180}},\"required\":[\"intent\",\"service_name\",\"requested_start_iso\",\"duration_minutes\"]}",
+        "autoFix": true
+      }
+    },
+    {
+      "id": "chain-intent-parser",
+      "name": "Parse Arabic Booking Intent",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        740,
+        80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "promptType": "define",
+        "hasOutputParser": true,
+        "text": "={{ ({ message: $('Validate WhatsApp Payload').item.json.validation.message_text, now_iso: DateTime.now().toISO(), timezone: $('Validate WhatsApp Payload').item.json.validation.timezone }).toJsonString() }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "Extract the booking intent (book, reschedule, cancel, inquiry), service_name, ISO-8601 requested_start_iso, and duration_minutes (default 45) from this Arabic or English WhatsApp customer message."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "gcal-slot-check",
+      "name": "Check Calendar Slot Availability",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.2,
+      "position": [
+        1020,
+        80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_CALENDAR_CREDENTIAL_ID",
+          "name": "Google Calendar OAuth2 — Clinic & Bookings"
+        }
+      },
+      "parameters": {
+        "resource": "calendar",
+        "operation": "availability",
+        "calendar": {
+          "__rl": true,
+          "mode": "id",
+          "value": "primary"
+        },
+        "timeMin": "={{ $('Parse Arabic Booking Intent').item.json.output.requested_start_iso }}",
+        "timeMax": "={{ DateTime.fromISO($('Parse Arabic Booking Intent').item.json.output.requested_start_iso).plus({ minutes: $('Parse Arabic Booking Intent').item.json.output.duration_minutes || 45 }).toISO() }}",
+        "options": {
+          "timezone": "={{ $('Validate WhatsApp Payload').item.json.validation.timezone }}"
+        }
+      }
+    },
+    {
+      "id": "if-slot-free",
+      "name": "Is Requested Slot Available",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1280,
+        80
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-slot-available",
+              "leftValue": "={{ $('Check Calendar Slot Availability').item.json.available }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "http-wa-slot-busy",
+      "name": "Send Alternative Slots via WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        280
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "REPLACE_WITH_WHATSAPP_CLOUD_CREDENTIAL_ID",
+          "name": "WhatsApp Cloud API Bearer Auth"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/REPLACE_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"messaging_product\": \"whatsapp\",\n  \"to\": $('Validate WhatsApp Payload').item.json.validation.from_phone.replace(/[^0-9]/g, ''),\n  \"type\": \"text\",\n  \"text\": {\n    \"body\": `أهلاً ${$('Validate WhatsApp Payload').item.json.validation.customer_name}، الموعد المطلوب غير متاح حالياً. يسعدنا اختيار موعد بديل بعد ساعة أو في اليوم التالي.`\n  }\n} }}",
+        "options": {
+          "timeout": 12000
+        }
+      }
+    },
+    {
+      "id": "gcal-create-event",
+      "name": "Create Booking Calendar Event",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.2,
+      "position": [
+        1540,
+        20
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_CALENDAR_CREDENTIAL_ID",
+          "name": "Google Calendar OAuth2 — Clinic & Bookings"
+        }
+      },
+      "parameters": {
+        "resource": "event",
+        "operation": "create",
+        "calendar": {
+          "__rl": true,
+          "mode": "id",
+          "value": "primary"
+        },
+        "start": "={{ $('Parse Arabic Booking Intent').item.json.output.requested_start_iso }}",
+        "end": "={{ DateTime.fromISO($('Parse Arabic Booking Intent').item.json.output.requested_start_iso).plus({ minutes: $('Parse Arabic Booking Intent').item.json.output.duration_minutes || 45 }).toISO() }}",
+        "additionalFields": {
+          "summary": "={{ `${$('Parse Arabic Booking Intent').item.json.output.service_name} — ${$('Validate WhatsApp Payload').item.json.validation.customer_name}` }}",
+          "description": "={{ `Phone: ${$('Validate WhatsApp Payload').item.json.validation.from_phone}\\nBooked via Learn AI Academy WhatsApp Automation` }}"
+        }
+      }
+    },
+    {
+      "id": "set-reminder-schedule",
+      "name": "Compute T-24h and T-2h Reminder Times",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1800,
+        20
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-t24",
+              "name": "reminder_t24h_iso",
+              "type": "string",
+              "value": "={{ DateTime.fromISO($('Parse Arabic Booking Intent').item.json.output.requested_start_iso).minus({ hours: 24 }).toISO() }}"
+            },
+            {
+              "id": "assign-t2",
+              "name": "reminder_t2h_iso",
+              "type": "string",
+              "value": "={{ DateTime.fromISO($('Parse Arabic Booking Intent').item.json.output.requested_start_iso).minus({ hours: 2 }).toISO() }}"
+            },
+            {
+              "id": "assign-event-id",
+              "name": "calendar_event_id",
+              "type": "string",
+              "value": "={{ $('Create Booking Calendar Event').item.json.id || 'booked' }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "resp-slot-unavailable-200",
+      "name": "Respond 200 Slot Unavailable",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1800,
+        280
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\n  \"status\": \"slot_unavailable\",\n  \"requested_start\": $('Parse Arabic Booking Intent').item.json.output.requested_start_iso,\n  \"alternative_sent\": true\n} }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "resp-booking-200",
+      "name": "Respond 200 Booking Confirmed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2040,
+        20
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\n  \"status\": \"booked\",\n  \"calendar_event_id\": $('Compute T-24h and T-2h Reminder Times').item.json.calendar_event_id,\n  \"appointment_start\": $('Parse Arabic Booking Intent').item.json.output.requested_start_iso,\n  \"reminder_t24h_iso\": $('Compute T-24h and T-2h Reminder Times').item.json.reminder_t24h_iso,\n  \"reminder_t2h_iso\": $('Compute T-24h and T-2h Reminder Times').item.json.reminder_t2h_iso\n} }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "wait-t24h",
+      "name": "Wait Until T-24h Reminder",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2300,
+        20
+      ],
+      "parameters": {
+        "resume": "specificTime",
+        "dateTime": "={{ $('Compute T-24h and T-2h Reminder Times').item.json.reminder_t24h_iso }}"
+      }
+    },
+    {
+      "id": "http-send-t24h",
+      "name": "Send T-24h WhatsApp Reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2540,
+        20
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "REPLACE_WITH_WHATSAPP_CLOUD_CREDENTIAL_ID",
+          "name": "WhatsApp Cloud API Bearer Auth"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/REPLACE_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"messaging_product\": \"whatsapp\",\n  \"to\": $('Validate WhatsApp Payload').item.json.validation.from_phone.replace(/[^0-9]/g, ''),\n  \"type\": \"text\",\n  \"text\": {\n    \"body\": `تذكير قبل 24 ساعة: موعدك لخدمة ${$('Parse Arabic Booking Intent').item.json.output.service_name} غداً الساعة ${DateTime.fromISO($('Parse Arabic Booking Intent').item.json.output.requested_start_iso).toFormat('HH:mm')}. للرد بالتأكيد أرسل 1.`\n  }\n} }}",
+        "options": {
+          "timeout": 12000
+        }
+      }
+    },
+    {
+      "id": "wait-t2h",
+      "name": "Wait Until T-2h Reminder",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2800,
+        20
+      ],
+      "parameters": {
+        "resume": "specificTime",
+        "dateTime": "={{ $('Compute T-24h and T-2h Reminder Times').item.json.reminder_t2h_iso }}"
+      }
+    },
+    {
+      "id": "http-send-t2h",
+      "name": "Send T-2h WhatsApp Reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3040,
+        20
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "REPLACE_WITH_WHATSAPP_CLOUD_CREDENTIAL_ID",
+          "name": "WhatsApp Cloud API Bearer Auth"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/REPLACE_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"messaging_product\": \"whatsapp\",\n  \"to\": $('Validate WhatsApp Payload').item.json.validation.from_phone.replace(/[^0-9]/g, ''),\n  \"type\": \"text\",\n  \"text\": {\n    \"body\": `تذكير قبل ساعتين: ننتظرك اليوم في موعدك (${$('Parse Arabic Booking Intent').item.json.output.service_name}) الساعة ${DateTime.fromISO($('Parse Arabic Booking Intent').item.json.output.requested_start_iso).toFormat('HH:mm')}.`\n  }\n} }}",
+        "options": {
+          "timeout": 12000
+        }
+      }
+    },
+    {
+      "id": "noop-reminder-error",
+      "name": "Capture Async Reminder Failure",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2800,
+        280
+      ],
+      "notes": "Captures post-response reminder dispatch failures for ops review without double-responding to the already closed HTTP webhook.",
+      "parameters": {}
+    },
+    {
+      "id": "resp-booking-5xx",
+      "name": "Respond 5xx Booking Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1800,
+        460
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\n  \"error\": \"booking_execution_error\",\n  \"message\": \"Unable to complete calendar check, booking, or reminder dispatch\",\n  \"details\": $json.error?.message || 'Upstream calendar or WhatsApp API error',\n  \"retryable\": true\n} }}",
+        "options": {
+          "responseCode": "={{ /429|rate limit/i.test($json.error?.message || '') ? 429 : 502 }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Receive WhatsApp Booking Trigger": {
+      "main": [
+        [
+          {
+            "node": "Validate WhatsApp Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate WhatsApp Payload": {
+      "main": [
+        [
+          {
+            "node": "Is WhatsApp Payload Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is WhatsApp Payload Valid": {
+      "main": [
+        [
+          {
+            "node": "Parse Arabic Booking Intent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Invalid Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booking Intent Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Parse Arabic Booking Intent",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Parse Booking Intent JSON",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Booking Intent JSON": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Parse Arabic Booking Intent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Arabic Booking Intent": {
+      "main": [
+        [
+          {
+            "node": "Check Calendar Slot Availability",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 5xx Booking Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Calendar Slot Availability": {
+      "main": [
+        [
+          {
+            "node": "Is Requested Slot Available",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 5xx Booking Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Requested Slot Available": {
+      "main": [
+        [
+          {
+            "node": "Create Booking Calendar Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Alternative Slots via WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Alternative Slots via WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Slot Unavailable",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 5xx Booking Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Booking Calendar Event": {
+      "main": [
+        [
+          {
+            "node": "Compute T-24h and T-2h Reminder Times",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 5xx Booking Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute T-24h and T-2h Reminder Times": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Booking Confirmed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 200 Booking Confirmed": {
+      "main": [
+        [
+          {
+            "node": "Wait Until T-24h Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Until T-24h Reminder": {
+      "main": [
+        [
+          {
+            "node": "Send T-24h WhatsApp Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send T-24h WhatsApp Reminder": {
+      "main": [
+        [
+          {
+            "node": "Wait Until T-2h Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Capture Async Reminder Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Until T-2h Reminder": {
+      "main": [
+        [
+          {
+            "node": "Send T-2h WhatsApp Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send T-2h WhatsApp Reminder": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Capture Async Reminder Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveExecutionProgress": true
+  },
+  "pinData": {},
+  "tags": [
+    {
+      "name": "learnai-30"
+    },
+    {
+      "name": "whatsapp-booking"
+    },
+    {
+      "name": "appointment-reminders"
+    }
+  ],
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceNote": "Learn AI Academy MIT #32 — WhatsApp Booking & T-24h/T-2h Reminder Scheduler Blueprint"
+  }
+}

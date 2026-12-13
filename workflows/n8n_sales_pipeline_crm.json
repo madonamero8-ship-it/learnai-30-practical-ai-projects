@@ -1,0 +1,534 @@
+{
+  "name": "Qualify Inbound Sales Leads to CRM, WhatsApp & Sheets",
+  "active": false,
+  "nodes": [
+    {
+      "id": "note-sales-crm-overview",
+      "name": "Sales Pipeline Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -260
+      ],
+      "parameters": {
+        "content": "### Learn AI Academy MIT #32 — AI Sales Pipeline & CRM Automation\nWebhook -> Schema Validator (400 on bad input) -> AI Lead Score (structured JSON + autoFix) -> IF Hot Router (>=75) -> Create CRM Deal -> Arabic WhatsApp Follow-up -> Google Sheets Audit Log -> Structured 200/5xx Responses.",
+        "height": 140,
+        "width": 940,
+        "color": 7
+      }
+    },
+    {
+      "id": "wh-sales-lead",
+      "name": "Receive Inbound Sales Lead Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        120
+      ],
+      "webhookId": "learnai-30-sales-pipeline-crm-v1",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "learnai-sales-lead",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "set-validate-sales-lead",
+      "name": "Validate Lead Schema",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        120
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-sales-validation",
+              "name": "validation",
+              "type": "object",
+              "value": "={{ (() => {\n  const body = $('Receive Inbound Sales Lead Webhook').item.json.body || {};\n  const errors = [];\n  if (!body.full_name || typeof body.full_name !== 'string') errors.push('full_name is required');\n  if (!body.phone || !/^\\+?\\d[\\d\\s\\-]{7,15}$/.test(String(body.phone))) errors.push('valid phone is required');\n  if (!body.email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(String(body.email))) errors.push('valid email is required');\n  if (!body.inquiry || String(body.inquiry).trim().length < 8) errors.push('inquiry must be at least 8 characters');\n  return {\n    valid: errors.length === 0,\n    errors,\n    requiredSchema: {\n      full_name: 'string',\n      phone: 'E.164 string',\n      email: 'email',\n      company: 'optional string',\n      country: 'optional string (EG/SA/AE/QA)',\n      budget_usd: 'optional number',\n      inquiry: 'string (min 8 chars)'\n    }\n  };\n})() }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "if-sales-lead-valid",
+      "name": "Is Lead Schema Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-sales-valid",
+              "leftValue": "={{ $('Validate Lead Schema').item.json.validation.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "resp-sales-400",
+      "name": "Respond 400 Invalid Lead",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        740,
+        380
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\n  \"error\": \"validation_error\",\n  \"message\": \"Inbound sales lead failed required schema checks\",\n  \"details\": $('Validate Lead Schema').item.json.validation.errors,\n  \"request_schema\": $('Validate Lead Schema').item.json.validation.requiredSchema\n} }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "llm-sales-model",
+      "name": "Lead Scoring Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        740,
+        -120
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "REPLACE_WITH_OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API — Production"
+        }
+      },
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "options": {
+          "temperature": 0
+        }
+      }
+    },
+    {
+      "id": "parser-sales-score",
+      "name": "Parse Lead Score JSON",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        960,
+        -120
+      ],
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\"type\":\"object\",\"properties\":{\"score\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":100},\"tier\":{\"type\":\"string\",\"enum\":[\"hot\",\"warm\",\"nurture\"]},\"next_action\":{\"type\":\"string\"},\"whatsapp_reply_ar\":{\"type\":\"string\"},\"summary\":{\"type\":\"string\"}},\"required\":[\"score\",\"tier\",\"next_action\",\"whatsapp_reply_ar\",\"summary\"]}",
+        "autoFix": true
+      }
+    },
+    {
+      "id": "chain-ai-lead-score",
+      "name": "Score Lead with AI",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        740,
+        80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "promptType": "define",
+        "hasOutputParser": true,
+        "text": "={{ $('Receive Inbound Sales Lead Webhook').item.json.body.toJsonString() }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You are a MENA B2B sales qualification analyst. Score this inbound lead from 0 to 100 based on buying urgency, budget fit, and clarity of use case. Assign tier='hot' when score>=75, 'warm' for 45-74, and 'nurture' for <45. Draft a concise, polite Arabic WhatsApp follow-up message in whatsapp_reply_ar."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "if-hot-router",
+      "name": "Route Hot Priority Lead",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1020,
+        80
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-hot-score",
+              "leftValue": "={{ $('Score Lead with AI').item.json.output.score }}",
+              "rightValue": 75,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "http-create-crm-deal",
+      "name": "Create CRM Deal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1280,
+        -20
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "REPLACE_WITH_CRM_BEARER_CREDENTIAL_ID",
+          "name": "CRM REST API Bearer Auth"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.crm.example.com/v1/deals",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"deal_name\": `${$('Receive Inbound Sales Lead Webhook').item.json.body.company || $('Receive Inbound Sales Lead Webhook').item.json.body.full_name} — AI Solution`,\n  \"contact_name\": $('Receive Inbound Sales Lead Webhook').item.json.body.full_name,\n  \"contact_email\": $('Receive Inbound Sales Lead Webhook').item.json.body.email,\n  \"contact_phone\": $('Receive Inbound Sales Lead Webhook').item.json.body.phone,\n  \"stage\": \"qualified_hot\",\n  \"ai_score\": $('Score Lead with AI').item.json.output.score,\n  \"summary\": $('Score Lead with AI').item.json.output.summary,\n  \"created_at\": DateTime.now().toISO()\n} }}",
+        "options": {
+          "timeout": 12000
+        }
+      }
+    },
+    {
+      "id": "http-send-whatsapp-followup",
+      "name": "Send WhatsApp Follow-up",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        -20
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "REPLACE_WITH_WHATSAPP_CLOUD_CREDENTIAL_ID",
+          "name": "WhatsApp Cloud API Bearer Auth"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/REPLACE_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"messaging_product\": \"whatsapp\",\n  \"to\": String($('Receive Inbound Sales Lead Webhook').item.json.body.phone).replace(/[^0-9]/g, ''),\n  \"type\": \"text\",\n  \"text\": {\n    \"body\": $('Score Lead with AI').item.json.output.whatsapp_reply_ar\n  }\n} }}",
+        "options": {
+          "timeout": 12000
+        }
+      }
+    },
+    {
+      "id": "sheets-log-lead",
+      "name": "Append Lead to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1800,
+        80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2 — Sales Ops"
+        }
+      },
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_SPREADSHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads_Pipeline"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ DateTime.now().toISO() }}",
+            "full_name": "={{ $('Receive Inbound Sales Lead Webhook').item.json.body.full_name }}",
+            "phone": "={{ $('Receive Inbound Sales Lead Webhook').item.json.body.phone }}",
+            "email": "={{ $('Receive Inbound Sales Lead Webhook').item.json.body.email }}",
+            "score": "={{ $('Score Lead with AI').item.json.output.score }}",
+            "tier": "={{ $('Score Lead with AI').item.json.output.tier }}",
+            "summary": "={{ $('Score Lead with AI').item.json.output.summary }}"
+          }
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "resp-sales-200",
+      "name": "Respond 200 Pipeline Synced",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2060,
+        80
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\n  \"status\": \"processed\",\n  \"tier\": $('Score Lead with AI').item.json.output.tier,\n  \"score\": $('Score Lead with AI').item.json.output.score,\n  \"crm_deal_created\": $('Score Lead with AI').item.json.output.score >= 75,\n  \"sheets_logged\": true,\n  \"processed_at\": DateTime.now().toISO()\n} }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "resp-sales-5xx",
+      "name": "Respond 5xx Pipeline Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1800,
+        380
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {\n  \"error\": \"pipeline_execution_error\",\n  \"message\": \"Failed to complete CRM, WhatsApp, or Sheets sync\",\n  \"details\": $json.error?.message || 'Upstream integration failure',\n  \"retryable\": true\n} }}",
+        "options": {
+          "responseCode": "={{ /429|rate limit/i.test($json.error?.message || '') ? 429 : 502 }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Receive Inbound Sales Lead Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Lead Schema",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Lead Schema": {
+      "main": [
+        [
+          {
+            "node": "Is Lead Schema Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Lead Schema Valid": {
+      "main": [
+        [
+          {
+            "node": "Score Lead with AI",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Invalid Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Scoring Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Score Lead with AI",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Parse Lead Score JSON",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Lead Score JSON": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Score Lead with AI",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Lead with AI": {
+      "main": [
+        [
+          {
+            "node": "Route Hot Priority Lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 5xx Pipeline Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Hot Priority Lead": {
+      "main": [
+        [
+          {
+            "node": "Create CRM Deal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Append Lead to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create CRM Deal": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 5xx Pipeline Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp Follow-up": {
+      "main": [
+        [
+          {
+            "node": "Append Lead to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 5xx Pipeline Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Lead to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Pipeline Synced",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 5xx Pipeline Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveExecutionProgress": true
+  },
+  "pinData": {},
+  "tags": [
+    {
+      "name": "learnai-30"
+    },
+    {
+      "name": "sales-crm"
+    },
+    {
+      "name": "whatsapp-automation"
+    }
+  ],
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceNote": "Learn AI Academy MIT #32 — AI Sales Pipeline & CRM Automation Blueprint"
+  }
+}

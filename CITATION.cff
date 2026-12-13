@@ -1,0 +1,43 @@
+cff-version: 1.2.0
+message: "If you use or reference Learn AI Academy — 30 Practical AI Projects (MIT #32) in tutorials, enterprise architectures, or engineering workshops, please cite it using the metadata below."
+type: software
+title: "Learn AI Academy — 30 Practical AI Applications & Reference Engineering Suite (MIT #32)"
+version: "1.0.0"
+date-released: "2026-12-13"
+license: MIT
+authors:
+  - family-names: "Elghazaly"
+    given-names: "Ibrahim"
+    affiliation: "ELARABY Group & Learn AI Academy"
+    website: "https://tantajobs.com/ibrahim-elghazaly"
+repository-code: "https://github.com/madonamero8-ship-it/learnai-30-practical-ai-projects"
+url: "https://tantajobs.com/student-projects"
+preferred-citation:
+  type: software
+  title: "Learn AI Academy — 30 Practical AI Applications & Reference Engineering Suite"
+  authors:
+    - family-names: "Elghazaly"
+      given-names: "Ibrahim"
+  year: 2026
+  version: "1.0.0"
+  url: "https://github.com/madonamero8-ship-it/learnai-30-practical-ai-projects"
+keywords:
+  - forward-deployed-ai-engineer
+  - arabic-nlp
+  - private-rag
+  - computer-vision
+  - anpr-arabic-plates
+  - n8n-automation
+  - sql-bi-analytics
+  - mena-ai
+  - learn-ai-academy
+abstract: >-
+  Zero-dependency Python 3.10–3.12 production reference engines and importable
+  n8n v1 workflow blueprints backing the official 30 Practical AI Applications
+  curriculum taught 1-on-1 live online at Learn AI Academy across Egypt, GCC,
+  Levant, Iraq, and Arabic speakers worldwide. Covers Arabic Private RAG with
+  RBAC and MENA PII redaction, MENA E-Commerce COD fraud scoring, Industrial
+  PPE & Defect QC computer vision geometry, Egyptian/Saudi/UAE/Qatari ANPR
+  license plate parsing, Egyptian/Gulf/Levantine CX sentiment & aspect mining,
+  safe read-only SQLite BI analytics, Egypt & GCC real estate matching and
+  mortgage modeling, and 8K GenAI ad prompt & Reels SRT production tooling.

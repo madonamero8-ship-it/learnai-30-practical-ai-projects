@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "learnai-30-practical-ai-projects"
+version = "1.0.0"
+description = "Official Learn AI Academy MIT #32 Open-Source Practical AI Engineering Reference Suite: 8 zero-dependency Python 3.10+ production engines (Arabic Private RAG/RBAC, MENA COD Risk Shield, Industrial PPE/Defect Computer Vision, Arabic ANPR License Plates, Multi-Dialect Arabic CX Sentiment, Safe Read-Only SQL BI Analytics, Egypt/GCC Real Estate Concierge, 8K GenAI Commercial Ad & Reels Studio) + 2 importable n8n v1 automation workflows across 30 live practical AI applications."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+  {name = "Eng. Ibrahim Elghazaly", email = "ibrahim@tantajobs.com"}
+]
+keywords = [
+  "arabic-ai",
+  "forward-deployed-engineer",
+  "private-rag",
+  "rbac",
+  "mena-ecommerce",
+  "computer-vision",
+  "anpr",
+  "arabic-sentiment",
+  "sql-bi",
+  "n8n-workflows",
+  "genai-media",
+  "learn-ai-academy",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Education",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[project.urls]
+Homepage = "https://tantajobs.com/student-projects"
+Founder = "https://tantajobs.com/ibrahim-elghazaly"
+Methodology = "https://tantajobs.com/learn/forward-deployed-ai-engineer-arabic"
+Repository = "https://github.com/madonamero8-ship-it/learnai-30-practical-ai-projects"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["learnai_30*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-v"
